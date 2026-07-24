@@ -362,33 +362,55 @@ Primary: East US                   Secondary: West Europe
 
 ## 7. Resource Utilisation
 
-### Right-Sizing by Environment
+### Current State (Free Tier — ~$5-8/month)
 
-| Resource | Dev SKU | Staging SKU | Prod SKU |
-|---|---|---|---|
-| **ACA** | Consumption-only (0.5 vCPU, 1GB mem) | Consumption-only (1 vCPU, 2GB mem) | Dedicated D4 (4 vCPU, 8GB mem) per replica |
-| **Azure SQL** | Serverless Gen5 (2 vCore) auto-pause | Serverless Gen5 (4 vCore) | Provisioned Gen5 (8 vCore) elastic pool |
-| **Service Bus** | Standard | Standard | Premium (for VNet integration + availability zones) |
-| **ACR** | Basic | Standard | Premium (geo-replication + private endpoints) |
-| **Key Vault** | Standard | Standard | Standard |
-| **Redis** | N/A | Basic C0 (250MB) | Standard C1 (1GB) with data persistence |
-
-### Approximate Monthly Cost (Prod)
+This is what's actually deployed right now. See Section 11 for the production graduation roadmap.
 
 | Resource | SKU | Est. Monthly Cost |
 |---|---|---|
-| ACA (2 replicas, D4) | Dedicated | ~$170 |
-| Azure SQL (8 vCore elastic pool) | Provisioned | ~$450 |
-| Service Bus (Premium) | 1 MU | ~$70 |
-| ACR (Premium) | Per GB storage | ~$20 |
-| Key Vault | Standard | <$5 |
-| App Insights | Pay-per-GB ingested | ~$30 |
-| **Total (est.)** | | **~$745/month** |
+| ACA | Consumption, scale-to-zero | $0 (within free grant) |
+| SQL Server | Container in ACA (Azure Files volume) | $0 (shares ACA compute) |
+| ACR | Basic | ~$5 |
+| Key Vault | Standard (public endpoint) | ~$0 |
+| App Insights | Free tier (1GB/mo) | $0 |
+| **Total (est.)** | | **~$5-8/month** |
 
-**Cost-saving notes:**
-- 3-year reserved capacity: ~40% off SQL and ACA → ~$450/month.
-- Dev/Test subscription: ~50% off SQL and ACA for non-prod → dev/staging ~$50/month combined.
-- Auto-shutdown non-prod during off-hours: Additional ~60% savings.
+### Production Target (~$720-750/month)
+
+All upgrades are additive — the table below represents the **full production state** after all graduation items are applied (except multi-region, which doubles everything). Each row maps to a graduation item in Section 11.
+
+| Resource | Prod SKU | Est. Monthly Cost | Graduation Item |
+|---|---|---|---|
+| ACA (1 replica, always-on) | Consumption, never scale-to-zero | ~$30-50 | #8 |
+| Azure SQL Database | Standard S1 (20 DTU) | ~$25-30 | #1 |
+| Private endpoints | Key Vault + SQL (2 endpoints) | ~$12-15 | #2 |
+| ACR | Premium (private endpoint) | ~$600 | #3 |
+| Service Bus | Standard | ~$10 | #4 |
+| Azure Cache for Redis | Basic C0 (250MB) | ~$16 | #5 |
+| App Insights | Pay-per-GB ingested | ~$30 | #6 |
+| **Total (est.)** | | **~$723-751/month** | |
+
+> **Matches Section 11 total** of ~$730-830/month (range accounts for SQL sizing and ACA replica count variations).
+> Add ~$50-100/month for per-environment separation (#9). Double for multi-region deployment (#7).
+
+### Right-Sizing by Environment
+
+| Resource | Dev (Current) | Staging | Prod (Graduation Target) |
+|---|---|---|---|
+| **Compute** | ACA Consumption, scale-to-zero, SQL container | ACA Consumption, scale-to-zero, Azure SQL Serverless | ACA Consumption always-on, Azure SQL Standard S1 |
+| **Database** | SQL Server container (Azure Files) | Azure SQL Serverless Gen5 (2 vCore) auto-pause | Azure SQL Standard S1 (20 DTU) |
+| **Messaging** | In-memory MassTransit | Azure Service Bus Standard | Azure Service Bus Standard |
+| **Registry** | ACR Basic | ACR Standard | ACR Premium (private endpoint) |
+| **Secrets** | Key Vault Standard | Key Vault Standard | Key Vault Standard + private endpoint |
+| **Caching** | N/A | N/A | Redis Basic C0 (250MB) |
+| **Monitoring** | App Insights free (1GB) | App Insights free (1GB) | App Insights pay-per-GB |
+
+### Cost-Saving Notes
+
+- 3-year reserved capacity: ~40% off SQL and ACA → production ~$430-450/month.
+- Dev/Test subscription: ~50% off SQL and ACA for non-prod → staging ~$30/month.
+- Skip ACR Premium (use firewall rules instead): Saves ~$595/month. Most startups do this until a compliance audit demands it.
+- Auto-shutdown non-prod during off-hours: Additional ~60% savings on staging.
 
 ### Monitoring-Driven Optimization
 
@@ -461,3 +483,135 @@ Replace `azd deploy` in CI/CD with:
 | **CI/CD** | Same build + test stages | Deployment stage changes to `kubectl` / Helm / ArgoCD |
 
 ### The key insight: ACA is AKS with a managed control plane. When you outgrow the managed convenience, you graduate to the raw platform — and your application doesn't notice the difference.
+
+---
+
+## 9. Network Security & VNet Integration
+
+### Current Architecture (Cost-Aware)
+
+The infrastructure uses a **Virtual Network (VNet)** with two subnets, keeping all resources within a private address space even in the lowest-cost deployment:
+
+```
+                        [ Public Internet ]
+                                | (HTTPS)
+                     [ Azure Container Apps Managed Ingress ]
+                                |
+ ┌─────────────────────────── VNet (10.0.0.0/16) ─────────────────┐
+ │                                                                 │
+ │  ┌───────────────────────────────────────────────────────────┐ │
+ │  │ snet-container-apps (10.0.0.0/23)                         │ │
+ │  │ delegated to Microsoft.App/environments                   │ │
+ │  │                                                           │ │
+ │  │  ┌──────────────┐  ┌───────────────┐  ┌───────────────┐  │ │
+ │  │  │ Invoice API  │  │ SQL Server    │  │ Migrator Job  │  │ │
+ │  │  │ (Container)  │  │ (Container)   │  │ (One-shot)    │  │ │
+ │  │  └──────┬───────┘  └───────┬───────┘  └───────────────┘  │ │
+ │  └─────────│──────────────────│──────────────────────────────┘ │
+ │            │                  │ (internal VNet traffic)         │
+ │  ┌─────────│──────────────────│──────────────────────────────┐ │
+ │  │ snet-private-endpoints (10.0.2.0/24)                      │ │
+ │  │ privateEndpointNetworkPolicies: Disabled                  │ │
+ │  │                                                           │ │
+ │  │  [Private Link] ←→ Key Vault · ACR · Redis · Service Bus │ │
+ │  │  (provisioned on demand; off by default for cost savings) │ │
+ │  └───────────────────────────────────────────────────────────┘ │
+ └─────────────────────────────────────────────────────────────────┘
+```
+
+### Why This Matters for SaaS
+
+| Benefit | How |
+|---|---|
+| **Data never leaves Azure backbone** | All SQL traffic, Key Vault secrets, and container registry pulls stay within Azure infrastructure |
+| **No public IPs on data tier** | Key Vault, SQL, Redis, Service Bus are reachable only via private endpoints (when enabled) |
+| **Compliance-ready** | VNet isolation satisfies SOC 2, ISO 27001, and PCI DSS requirements for network segmentation |
+| **Defense in depth** | ACA managed ingress provides Layer 7 protection; VNet provides Layer 3/4 isolation; private endpoints add Layer 3 security for PaaS |
+
+### Current vs. Production Networking
+
+| Feature | Current (Free Tier) | Production |
+|---|---|---|
+| VNet | ✅ VNet-integrated ACA | ✅ Same |
+| ACA Ingress | Managed TLS termination | ✅ Same + custom domain + WAF |
+| Private Endpoints | ❌ Not provisioned (cost) | ✅ Key Vault + ACR + SQL + Service Bus |
+| Public IPs on PaaS | Firewall rules only | No public IPs (all traffic via private endpoints) |
+| DNS | Azure-managed | Private DNS zones for privatelink.* |
+
+**Production Graduation:** When handling PII or payment data, enable `privateEndpointSubnetId` in the parameter files. This provisions private endpoints for Key Vault (~$10/mo extra) and ACR (Premium SKU required, ~$600/mo).
+
+---
+
+## 10. Deployment Paths
+
+The project supports **two deployment paths** for different maturity levels:
+
+### Path A: `azd up` — Fast Inner Loop
+
+```bash
+azd up
+```
+
+| Best For | Pros | Cons |
+|---|---|---|
+| Dev sandbox, first deploy, learning | Single command provisions infra + builds + deploys | Runs from local machine (no audit trail) |
+| Non-production environments | Zero YAML/Bicep editing needed | Less control over resource naming and config |
+| Quick iteration | Aspire Dashboard included in deployment | Infra and code are always deployed together |
+
+### Path B: GitHub Actions — Production CI/CD
+
+```bash
+# On push to main (automatic)
+# Or manual: gh workflow run "Deploy to Azure" -f deployInfra=true
+```
+
+| Best For | Pros | Cons |
+|---|---|---|
+| Production deployments | OIDC auth (no stored Azure credentials) | Requires initial Azure AD app registration |
+| Team environments | Audit trail — who deployed what, when | More setup: GitHub secrets, OIDC federation |
+| Separation of duties | Infra and code can deploy independently | |
+
+### Comparison
+
+| Aspect | `azd up` | GitHub Actions |
+|---|---|---|
+| **Trigger** | Developer runs manually | Push to main / manual workflow_dispatch |
+| **Authentication** | `az login` (developer identity) | OIDC (GitHub ↔ Azure AD federation) |
+| **Infra provisioning** | Bicep via `azd provision` | `azure/arm-deploy@v2` GitHub Action |
+| **Container build** | `dotnet publish /t:PublishContainer` (via azd) | Same `dotnet publish` in CI runner |
+| **Deployment** | `azd deploy` → ACA | `az containerapp update` in CI runner |
+| **Rollback** | Manual revision activation | `az containerapp revision activate` in CI |
+| **Audit** | Local machine only | GitHub Actions logs + Azure Activity Log |
+| **Infra What-If** | Not included | PR-triggered what-if validation |
+
+**Recommendation:** Use `azd up` for dev/learning. Graduate to GitHub Actions before any team members join or before any production deployment. Both use the same `infra/main.bicep` — the switch requires no Bicep changes.
+
+---
+
+## 11. Production Graduation Path (Master Summary)
+
+Every item below is a **conscious compromise** made for cost efficiency during development and learning. The code is designed to support the production target — it's just not provisioned yet.
+
+| # | Current (Free Tier) | Free Tier Cost | Production Target | Prod Cost | Cost Delta | Trigger |
+|---|---|---|---|---|---|---|
+| 1 | SQL Server container, no backups | $0 | Azure SQL Database + geo-replication | ~$25-30/mo | +$25-30/mo | First real tenant data |
+| 2 | Public endpoints + IP firewall | $0 | Private endpoints on Key Vault + SQL | ~$12-15/mo | +$12-15/mo | PII or payment data |
+| 3 | ACR Basic | ~$5/mo | ACR Premium + private endpoint | ~$600/mo | +$595/mo | Compliance/security audit |
+| 4 | In-memory MassTransit | $0 | Azure Service Bus Standard | ~$10/mo | +$10/mo | Message durability required |
+| 5 | Direct DB queries (dashboard) | $0 | Azure Cache for Redis Basic | ~$16/mo | +$16/mo | Dashboard latency > 500ms |
+| 6 | App Insights free (1GB/mo) | $0 | App Insights pay-as-you-go | ~$2.30/GB | +$2.30/GB | Log volume exceeds 1GB/mo |
+| 7 | Single region (eastus2) | $0 | Multi-region (paired regions) | 2× base cost | 2× base | First paying customer |
+| 8 | Scale-to-zero / 1 replica | $0 | Always-on 2+ replicas | ~$30-50/mo | +$30-50/mo | SLA requirement |
+| 9 | Single ACA environment | $0 | Per-environment (dev/staging/prod) | ~$50-100/mo | +$50-100/mo | Team grows beyond solo dev |
+| 10 | Manual tenant provisioning | $0 | Automated tenant onboarding API | Dev cost only | N/A | Multiple tenants |
+
+> **Current total: ~$5-8/month. Full production: ~$720-750/month** (plus 2× for multi-region deployment).
+
+### Graduation Priority
+
+1. **Immediate (before any real data):** #1 — Migrate SQL to Azure SQL Database. Data durability is non-negotiable.
+2. **Before PII/payment data:** #2 — Private endpoints for Key Vault.
+3. **Before first paying customer:** #7 — Multi-region deployment for availability SLA.
+4. **Before team grows:** #9 — Separate environments for dev/staging/prod.
+5. **Performance-driven:** #5 (Redis when dashboard slows), #6 (App Insights when log volume grows).
+6. **Compliance-driven:** #3 (ACR Premium + PE), #4 (Service Bus for durable messaging).

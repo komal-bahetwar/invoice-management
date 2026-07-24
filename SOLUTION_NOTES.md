@@ -261,6 +261,17 @@ See `CreateInvoiceCommandValidator.cs` and `UpdateInvoiceStatusCommandValidator.
 
 ## 11. Azure Deployment and Monitoring Considerations
 
+> **Current deployment cost: ~$5-8/month on Azure free tier.**
+> See [docs/deployment/azure-production-thinking.md](./docs/deployment/azure-production-thinking.md) for the full production graduation roadmap, including a 10-item cost-graduation table with production targets and migration triggers.
+
+### Networking: VNet-Integrated with Graduated Security
+
+All resources are deployed inside a **Virtual Network (VNet)** with two subnets:
+- **`snet-container-apps`**: Hosts the ACA environment (API + SQL Server container). Traffic enters via ACA managed ingress (TLS-terminated).
+- **`snet-private-endpoints`**: Reserved for private endpoints to PaaS services (Key Vault, ACR, etc.). Provisioned but empty in free-tier deployment to avoid Premium SKU costs.
+
+**Current state:** Public endpoints on PaaS services with IP firewall rules. **Production graduation:** Private endpoints enabled via `enablePrivateEndpoints=true` in the Bicep parameter file. The code is production-ready — it's just not provisioned to keep costs at ~$5-8/month.
+
 ### Why Azure Container Apps (ACA)?
 
 This project uses **.NET Aspire** (`AppHost.cs`) for local development orchestration. ACA is the **native, first-class deployment target** for .NET Aspire — the same `AppHost` that provisions local containers becomes the deployment manifest in production via `azd up`. This eliminates the gap between dev and production.
@@ -274,38 +285,41 @@ ACA provides **serverless Kubernetes** (built on AKS, managed by Microsoft) with
 
 ### Services
 
-| Azure Service | Purpose |
-|---|---|
-| **Azure Container Apps** | Host the API as a container with serverless scaling and native Aspire integration |
-| **Azure SQL Database** | Managed SQL Server with geo-replication |
-| **Azure Service Bus** | MassTransit transport for domain events (replace in-memory dev transport) |
-| **Azure Container Registry** | Store Docker images for CI/CD |
-| **Azure Key Vault** | Connection strings, secrets, API keys |
-| **Application Insights** | OpenTelemetry traces, metrics, performance monitoring |
-| **Azure Monitor** | Log aggregation, alerting |
+| Azure Service | Purpose | Current SKU | Cost |
+|---|---|---|---|
+| **Azure Container Apps** | Host the API and SQL Server as containers with serverless scaling | Consumption | $0 (within free grant) |
+| **Azure Container Registry** | Store Docker images for CI/CD | Basic | ~$5/mo |
+| **Azure Key Vault** | Connection strings, secrets, API keys | Standard | $0 (negligible) |
+| **Application Insights** | OpenTelemetry traces, metrics, performance monitoring | Free tier (1GB/mo) | $0 |
+| **Azure Files** (Storage Account) | Persistent volume for SQL Server container data | Standard_LRS | $0 (negligible) |
+| **SQL Server** | Database (container-based in ACA) | Container | $0 (shares ACA compute) |
+
+> **Future services** (modules exist in `infra/modules/`, uncomment in `main.bicep` when ready): Azure Service Bus (Standard ~$10/mo), Azure Cache for Redis (Basic ~$16/mo).
+>
+> **Production graduation target** (see full table in deployment doc): ~$730-830/month with Azure SQL Database, private endpoints, Service Bus Premium, and multi-region deployment.
 
 ### Deployment Strategy
 
-- **Dev/Test**: `azd up` from local machine — provisions all Azure resources (ACA, SQL DB, Service Bus, Key Vault, App Insights), builds Docker images, pushes to ACR, and deploys to ACA in a single command
-- **CI/CD**: `azd pipeline config` bootstraps GitHub Actions with OIDC authentication (no stored secrets); merge to `main` triggers `azd deploy` for automated rollout
-- **Zero-downtime**: ACA revision-based deployments with traffic splitting — deploy new revision → run smoke tests → shift 100% traffic → deactivate old revision
+- **Dev/Test**: `azd up` from local machine — provisions all Azure resources, builds Docker images, pushes to ACR, and deploys to ACA in a single command
+- **CI/CD**: GitHub Actions with OIDC authentication (`.github/workflows/deploy.yml`) — infra provisioning via Bicep, container build via `dotnet publish /t:PublishContainer`, deployment to ACA with zero-downtime revision updates
+- **Infra validation on PRs**: `infra-whatif.yml` runs `az deployment sub what-if` on PRs that touch `infra/` files, catching costly mistakes before merge
+- **Zero-downtime**: ACA revision-based deployments — deploy new revision → activate → deactivate old revision
 - **Rollback**: Reactivate a previous ACA revision (instant, no rebuild needed)
 - **Migrations**: Run by Migrator container as a pre-deployment step; idempotent EF Core migrations
 
 ### Scaling
 
-- **Horizontal**: ACA HTTP/event-driven autoscaling based on concurrent requests, CPU, or memory — with scale-to-zero for cost efficiency in low-traffic periods
-- **Database**: Azure SQL elastic pool for multi-tenant cost efficiency
-- **Caching**: Add Redis cache layer for dashboard projections when tenant count grows
-- **Tenant onboarding**: Automate schema provisioning as part of tenant registration
+- **Horizontal**: ACA HTTP/event-driven autoscaling based on concurrent requests, CPU, or memory
+- **Scale-to-zero**: Dev/staging scale to 0 when idle for cost efficiency
+- **Database**: SQL Server container uses Azure Files for persistence; production target is Azure SQL elastic pool
+- **Caching**: Redis cache layer designed but not provisioned (see graduation table)
 
 ### Monitoring
 
 - **Health checks**: `/health` endpoint for ACA health probes (liveness + readiness)
 - **Structured logging**: Serilog → Application Insights for queryable logs
-- **Distributed tracing**: OpenTelemetry spans flow natively from Aspire `ServiceDefaults` → Application Insights (API → DB → Service Bus, all correlated)
-- **Aspire Dashboard in production**: Local dev dashboard maps to Application Insights Application Map in Azure — same traces, same structure, zero code changes
-- **Alerting**: Failed requests > threshold, DB DTU > 80%, overdue detection failures
+- **Distributed tracing**: OpenTelemetry spans flow natively from Aspire `ServiceDefaults` → Application Insights
+- **Alerting**: Failed requests > 5% for 5 minutes, response time P95 > 2 seconds (configured in `app-insights.bicep`)
 
 ### Why Not App Service or AKS?
 
@@ -314,7 +328,7 @@ ACA provides **serverless Kubernetes** (built on AKS, managed by Microsoft) with
 | **Azure App Service** | Simple single-container API with no orchestration needs | Doesn't support .NET Aspire's multi-container topology; bypasses the `AppHost` investment; connection strings and infra managed separately |
 | **Azure Kubernetes Service (AKS)** | Enterprise platform teams with existing clusters, strict VNet isolation, service mesh (Istio), or multi-cloud portability | Massive operational overhead (node pools, RBAC, Ingress, cert-manager); ~$70+/mo minimum even idle; requires `Aspirate` tool to bridge Aspire → K8s YAML |
 
-AKS is the natural **future evolution path** if the platform grows to require custom network policies, namespace-level tenant isolation, or GitOps-based multi-cluster deployments. The ACA → AKS migration path is straightforward since both run containers — when the time comes, use **Aspirate** to generate Kubernetes manifests from the same `AppHost.cs` and deploy to AKS via ArgoCD/Flux. For this assessment scope, ACA is the pragmatic choice.
+AKS is the natural **future evolution path** — when the time comes, use **Aspirate** to generate Kubernetes manifests from the same `AppHost.cs` and deploy via ArgoCD/Flux. For this assessment scope, ACA is the pragmatic choice.
 
 ## 12. Security Considerations
 

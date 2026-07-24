@@ -1,4 +1,5 @@
 using Aspire.Hosting;
+using Microsoft.Extensions.Hosting;
 using Projects;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -12,14 +13,21 @@ var sqlServer = builder.AddSqlServer("sqlserver", password: sqlPassword, port: 1
     .WithDbGate()
     .AddDatabase("InvoiceManagement");
 
-// Seq (structured logging)
-var seq = builder.AddSeq("seq", port: 5341);
-
 // API
-builder.AddProject<InvoiceManagement_Api>("api")
+var api = builder.AddProject<InvoiceManagement_Api>("api")
     .WithReference(sqlServer)
-    .WithReference(seq)
-    .WaitFor(sqlServer)
-    .WaitFor(seq);
+    .WaitFor(sqlServer);
+//
+// IResourceBuilder<SeqResource> seq = null!;
+// if (builder.Environment.IsDevelopment())
+// {
+//     // Seq (structured logging)
+//     seq = builder.AddSeq("seq", port: 5341);
+//     
+//     api.WithReference(seq)
+//         .WaitFor(seq);
+// }
+
+
 
 await builder.Build().RunAsync();

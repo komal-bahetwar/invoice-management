@@ -1,0 +1,61 @@
+# Infrastructure What-If validation on PRs.
+# Runs az deployment sub what-if to preview changes before merging.
+# Posts results as a PR comment — catches costly mistakes (Premium SKU surprises, resource destruction).
+# Cost: free (no resources created, just a validation pass).
+
+name: Infrastructure What-If
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra-whatif.yml'
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write              # Needed for PR comments
+
+jobs:
+  whatif:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Azure login via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Run what-if deployment (dev params — safest)
+        id: whatif
+        run: |
+          RESULT=$(az deployment sub what-if \
+            --name "pr-whatif-${{ github.event.number }}" \
+            --location eastus2 \
+            --template-file ./infra/main.bicep \
+            --parameters environmentName=dev location=eastus2 enablePrivateEndpoints=false sqlPassword=placeholder \
+            --query "properties.changes[].{resourceName:resourceName,changeType:changeType}" \
+            -o json 2>&1) || true
+          echo "result<<EOF" >> $GITHUB_OUTPUT
+          echo "$RESULT" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Comment PR with what-if results
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const result = `${{ steps.whatif.outputs.result }}`;
+            const formatted = result
+              ? '### 🏗️ Infrastructure What-If Results\n\n```json\n' + result + '\n```\n\n> If this looks unexpected, review the Bicep changes before merging.'
+              : '### 🏗️ Infrastructure What-If\n\nNo changes detected or unable to parse results.';
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: formatted
+            });

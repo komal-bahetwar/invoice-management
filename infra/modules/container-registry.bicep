@@ -11,23 +11,30 @@ param location string = resourceGroup().location
 @description('Principal ID of the ACA Managed Identity for AcrPull role')
 param acaManagedIdentityPrincipalId string
 
+@description('Optional: subnet ID for private endpoint. When provided, ACR SKU upgrades to Premium and private endpoint is created. Leave empty for public endpoint (cheaper).')
+param privateEndpointSubnetId string = ''
+
+@description('VNet resource ID (required when privateEndpointSubnetId is provided, for DNS zone link)')
+param vnetId string = ''
+
 var skuMap = {
   dev: 'Basic'
   staging: 'Standard'
   prod: 'Premium'
 }
+var effectiveSku = privateEndpointSubnetId != '' ? 'Premium' : skuMap[environment]
 var registryName = 'crinvoice${environment}'
 
 resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: registryName
   location: location
   sku: {
-    name: skuMap[environment]
+    name: effectiveSku
   }
   properties: {
     adminUserEnabled: false                  // No admin user — Managed Identity only
     networkRuleSet: {
-      defaultAction: 'Allow'
+      defaultAction: privateEndpointSubnetId != '' ? 'Deny' : 'Allow'
     }
     policies: {
       retentionPolicy: {
@@ -53,6 +60,47 @@ resource acrPullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')  // AcrPull
     principalId: acaManagedIdentityPrincipalId
     principalType: 'ServicePrincipal'
+  }
+}
+
+// Private Endpoint for ACR (only when privateEndpointSubnetId is provided)
+// Production Graduation: Enabling this auto-upgrades SKU to Premium (~$600/mo vs ~$5/mo Basic).
+// Ensure the cost is justified before enabling.
+resource acrPrivateEndpoint 'Microsoft.Network/privateEndpoints@2023-11-01' = if (privateEndpointSubnetId != '') {
+  name: 'pe-acr-${registryName}'
+  location: location
+  properties: {
+    subnet: {
+      id: privateEndpointSubnetId
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'acr-connection'
+        properties: {
+          privateLinkServiceId: containerRegistry.id
+          groupIds: ['registry']
+        }
+      }
+    ]
+  }
+}
+
+// Private DNS Zone for ACR (only when private endpoint is created)
+resource acrPrivateDnsZone 'Microsoft.Network/privateDnsZones@2020-06-01' = if (privateEndpointSubnetId != '') {
+  name: 'privatelink.azurecr.io'
+  location: 'global'
+}
+
+// Link DNS zone to VNet
+resource acrDnsZoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2020-06-01' = if (privateEndpointSubnetId != '') {
+  parent: acrPrivateDnsZone
+  name: 'link-acr'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: vnetId
+    }
   }
 }
 

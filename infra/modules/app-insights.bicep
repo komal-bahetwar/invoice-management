@@ -133,8 +133,15 @@ output instrumentationKey string = appInsights.properties.InstrumentationKey
 @description('Application Insights connection string')
 output connectionString string = appInsights.properties.ConnectionString
 
-@description('Log Analytics workspace ID')
+@description('Log Analytics workspace resource ID')
 output workspaceId string = logAnalyticsWorkspace.id
+
+@description('Log Analytics workspace customer ID (for ACA environment log config)')
+output workspaceCustomerId string = logAnalyticsWorkspace.properties.customerId
+
+@description('Log Analytics workspace shared key (for ACA environment log config)')
+@secure()
+output workspaceSharedKey string = logAnalyticsWorkspace.listKeys().primarySharedKey
 
 @description('Application Insights resource ID')
 output appInsightsId string = appInsights.id

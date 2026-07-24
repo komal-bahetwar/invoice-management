@@ -134,6 +134,50 @@ backend/
     └── InvoiceManagement.Common.Tests/
 ```
 
+## Azure Deployment
+
+### Quick Deploy (via Azure Developer CLI)
+
+```bash
+# One-time setup
+azd auth login
+azd init
+
+# Deploy to dev (provisions infra + builds + deploys)
+azd up
+
+# Deploy to specific environment
+azd env new staging
+azd env select staging
+azd up
+```
+
+### Manual Bicep Deploy
+
+```bash
+# Deploy infrastructure only (dev, no private endpoints)
+az deployment sub create \
+  --name invoice-dev \
+  --location eastus2 \
+  --template-file infra/main.bicep \
+  --parameters environmentName=dev location=eastus2 enablePrivateEndpoints=false sqlPassword=<your-password>
+
+# Deploy production infra (with private endpoints)
+az deployment sub create \
+  --name invoice-prod \
+  --location eastus2 \
+  --template-file infra/main.bicep \
+  --parameters @infra/parameters/prod.parameters.json sqlPassword=<your-password>
+```
+
+### CI/CD Pipeline
+
+Push to `main` triggers `.github/workflows/deploy.yml` — builds container image, pushes to ACR, deploys to ACA with zero downtime. Infrastructure changes in PRs trigger `.github/workflows/infra-whatif.yml` which posts a cost/change preview as a PR comment.
+
+### Cost
+
+**~$5-8/month** on Azure free tier (ACR Basic + ACA Consumption + App Insights free tier). See [docs/deployment/azure-production-thinking.md](./docs/deployment/azure-production-thinking.md) for the full production graduation roadmap — current setup is intentionally minimal for learning; every compromise is documented with a costed upgrade path.
+
 ## Documentation
 
 - [Requirement](./docs/requirement.md) — Assessment specification

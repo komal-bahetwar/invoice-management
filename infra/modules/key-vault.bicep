@@ -18,6 +18,12 @@ param acaManagedIdentityPrincipalId string
 @description('Log Analytics workspace ID for audit diagnostics')
 param logAnalyticsWorkspaceId string
 
+@description('Optional: subnet ID for private endpoint. When provided, network ACLs default to Deny and private endpoint is created. Leave empty for public endpoint (cheaper).')
+param privateEndpointSubnetId string = ''
+
+@description('VNet resource ID (required when privateEndpointSubnetId is provided, for DNS zone link)')
+param vnetId string = ''
+
 var vaultName = 'kv-invoice-${environment}'
 var secretNames = [
   'sql-connection-string'
@@ -41,7 +47,7 @@ resource keyVault 'Microsoft.KeyVault/vaults@2024-11-01' = {
     enableSoftDelete: true
     softDeleteRetentionInDays: 90
     networkAcls: {
-      defaultAction: 'Allow'
+      defaultAction: privateEndpointSubnetId != '' ? 'Deny' : 'Allow'
       bypass: 'AzureServices'
     }
   }
@@ -82,6 +88,47 @@ resource diagnosticSettings 'Microsoft.Insights/diagnosticSettings@2021-05-01-pr
     metrics: [
       { category: 'AllMetrics', enabled: true }
     ]
+  }
+}
+
+// Private Endpoint for Key Vault (only when privateEndpointSubnetId is provided)
+// Production Graduation: Key Vault Standard supports private endpoints without SKU change.
+// Cost: ~$0.014/hr (~$10/mo) for the private endpoint.
+resource kvPrivateEndpoint 'Microsoft.Network/privateEndpoints@2023-11-01' = if (privateEndpointSubnetId != '') {
+  name: 'pe-${vaultName}'
+  location: location
+  properties: {
+    subnet: {
+      id: privateEndpointSubnetId
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'kv-connection'
+        properties: {
+          privateLinkServiceId: keyVault.id
+          groupIds: ['vault']
+        }
+      }
+    ]
+  }
+}
+
+// Private DNS Zone for Key Vault
+resource kvPrivateDnsZone 'Microsoft.Network/privateDnsZones@2020-06-01' = if (privateEndpointSubnetId != '') {
+  name: 'privatelink.vaultcore.azure.net'
+  location: 'global'
+}
+
+// Link DNS zone to VNet
+resource kvDnsZoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2020-06-01' = if (privateEndpointSubnetId != '') {
+  parent: kvPrivateDnsZone
+  name: 'link-kv'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: vnetId
+    }
   }
 }
 

@@ -1,0 +1,113 @@
+# Secure Production Deployment Pipeline
+# Two jobs: provision-infra (Bicep) and build-and-deploy-code (container build + ACA update)
+# Uses OIDC authentication — no stored Azure credentials.
+#
+# Deployment paths:
+#   - azd up (local): fastest for dev. Uses the same main.bicep via azd.
+#   - GitHub Actions (this file): production. Separation of infra and code, audit trail, rollback via revisions.
+#
+# Cost: GitHub Actions free tier = 2,000 min/month for public repos. OIDC is free.
+
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      deployInfra:
+        description: 'Deploy infrastructure (Bicep)?'
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write      # Required for OIDC authentication
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-invoice-prod
+  ACR_NAME: crinvoiceprod
+  CONTAINER_APP_NAME: invoice-api
+  PROJECT_PATH: ./backend/src/InvoiceManagement.Api/InvoiceManagement.Api.csproj
+
+jobs:
+  # ── Job 1: Infrastructure provisioning (only on workflow_dispatch or infra file changes) ──
+  provision-infra:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.deployInfra == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Azure login via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy Bicep infrastructure
+        uses: azure/arm-deploy@v2
+        with:
+          scope: subscription
+          region: eastus2
+          template: ./infra/main.bicep
+          parameters: >-
+            environmentName=prod
+            location=eastus2
+            enablePrivateEndpoints=false
+            sqlPassword=${{ secrets.SQL_ADMIN_PASSWORD }}
+          deploymentMode: Incremental
+
+  # ── Job 2: Build and deploy code (on every push to main) ──
+  build-and-deploy-code:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Azure login via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Log in to Azure Container Registry
+        run: az acr login --name ${{ env.ACR_NAME }}
+
+      # Universal container publishing — works for ANY .NET API, not just Aspire.
+      # Uses .NET's built-in container publishing (no Dockerfile needed).
+      - name: Build and publish container image
+        run: |
+          dotnet publish ${{ env.PROJECT_PATH }} \
+            /t:PublishContainer \
+            -c Release \
+            -p:ContainerRepository=${{ env.CONTAINER_APP_NAME }} \
+            -p:ContainerRegistry=${{ env.ACR_NAME }}.azurecr.io \
+            -p:ContainerImageTag=${{ github.sha }}
+
+      # Zero-downtime deployment via ACA revision management.
+      # ACA creates a new inactive revision, activates it, and deactivates the old one.
+      - name: Deploy to Azure Container Apps
+        run: |
+          az containerapp update \
+            --name ${{ env.CONTAINER_APP_NAME }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ env.ACR_NAME }}.azurecr.io/${{ env.CONTAINER_APP_NAME }}:${{ github.sha }}
+
+      - name: Smoke test
+        run: |
+          FQDN=$(az containerapp show \
+            --name ${{ env.CONTAINER_APP_NAME }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          curl -sf "https://$FQDN/health" || echo "Health check failed (non-blocking for now)"

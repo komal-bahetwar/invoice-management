@@ -12,7 +12,13 @@ param location string = resourceGroup().location
 @description('Name of the Log Analytics workspace for diagnostics')
 param logAnalyticsWorkspaceId string
 
-var sku = environment == 'prod' ? 'Premium' : 'Standard'
+@description('Optional: subnet ID for private endpoint. When provided, SKU upgrades to Premium and public access is disabled. Leave empty for public endpoint (cheaper).')
+param privateEndpointSubnetId string = ''
+
+@description('VNet resource ID (required when privateEndpointSubnetId is provided, for DNS zone link)')
+param vnetId string = ''
+
+var effectiveSku = privateEndpointSubnetId != '' ? 'Premium' : (environment == 'prod' ? 'Standard' : 'Standard')
 var namespaceName = 'sb-invoice-${environment}'
 var topicNames = [
   'invoice-events'
@@ -23,13 +29,13 @@ resource serviceBusNamespace 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
   name: namespaceName
   location: location
   sku: {
-    name: sku
-    tier: sku
-    capacity: sku == 'Premium' ? 1 : null
+    name: effectiveSku
+    tier: effectiveSku
+    capacity: effectiveSku == 'Premium' ? 1 : null
   }
   properties: {
     minimumTlsVersion: '1.2'
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: privateEndpointSubnetId != '' ? 'Disabled' : 'Enabled'
     disableLocalAuth: false
   }
 }
@@ -78,6 +84,48 @@ resource diagnosticSettings 'Microsoft.Insights/diagnosticSettings@2021-05-01-pr
     metrics: [
       { category: 'AllMetrics', enabled: true }
     ]
+  }
+}
+
+// Private Endpoint for Service Bus (only when privateEndpointSubnetId is provided)
+// Production Graduation: Service Bus Premium required for private endpoints.
+// Cost jump: ~$10/mo (Standard) → ~$680/mo (Premium). Consider whether message
+// volume justifies this — many prod systems use Standard + SAS tokens successfully.
+resource sbPrivateEndpoint 'Microsoft.Network/privateEndpoints@2023-11-01' = if (privateEndpointSubnetId != '') {
+  name: 'pe-${namespaceName}'
+  location: location
+  properties: {
+    subnet: {
+      id: privateEndpointSubnetId
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'sb-connection'
+        properties: {
+          privateLinkServiceId: serviceBusNamespace.id
+          groupIds: ['namespace']
+        }
+      }
+    ]
+  }
+}
+
+// Private DNS Zone for Service Bus
+resource sbPrivateDnsZone 'Microsoft.Network/privateDnsZones@2020-06-01' = if (privateEndpointSubnetId != '') {
+  name: 'privatelink.servicebus.windows.net'
+  location: 'global'
+}
+
+// Link DNS zone to VNet
+resource sbDnsZoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2020-06-01' = if (privateEndpointSubnetId != '') {
+  parent: sbPrivateDnsZone
+  name: 'link-sb'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: vnetId
+    }
   }
 }
 
