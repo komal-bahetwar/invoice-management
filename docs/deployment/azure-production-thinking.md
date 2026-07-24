@@ -600,7 +600,7 @@ Every item below is a **conscious compromise** made for cost efficiency during d
 | 4 | In-memory MassTransit | $0 | Azure Service Bus Standard | ~$10/mo | +$10/mo | Message durability required |
 | 5 | Direct DB queries (dashboard) | $0 | Azure Cache for Redis Basic | ~$16/mo | +$16/mo | Dashboard latency > 500ms |
 | 6 | App Insights free (1GB/mo) | $0 | App Insights pay-as-you-go | ~$2.30/GB | +$2.30/GB | Log volume exceeds 1GB/mo |
-| 7 | Single region (eastus2) | $0 | Multi-region (paired regions) | 2× base cost | 2× base | First paying customer |
+| 7 | Single region (centralindia) | $0 | Multi-region (paired regions) | 2× base cost | 2× base | First paying customer |
 | 8 | Scale-to-zero / 1 replica | $0 | Always-on 2+ replicas | ~$30-50/mo | +$30-50/mo | SLA requirement |
 | 9 | Single ACA environment | $0 | Per-environment (dev/staging/prod) | ~$50-100/mo | +$50-100/mo | Team grows beyond solo dev |
 | 10 | Manual tenant provisioning | $0 | Automated tenant onboarding API | Dev cost only | N/A | Multiple tenants |

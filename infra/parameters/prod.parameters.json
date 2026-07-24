@@ -3,7 +3,7 @@
   "contentVersion": "1.0.0.0",
   "parameters": {
     "environmentName": { "value": "prod" },
-    "location": { "value": "eastus2" },
+    "location": { "value": "centralindia" },
     "enablePrivateEndpoints": { "value": true },
     "sqlPassword": { "value": "$env:SQL_PASSWORD" }
   }

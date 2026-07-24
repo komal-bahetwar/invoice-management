@@ -36,9 +36,9 @@ jobs:
         run: |
           RESULT=$(az deployment sub what-if \
             --name "pr-whatif-${{ github.event.number }}" \
-            --location eastus2 \
+            --location centralindia \
             --template-file ./infra/main.bicep \
-            --parameters environmentName=dev location=eastus2 enablePrivateEndpoints=false sqlPassword=placeholder \
+            --parameters environmentName=dev location=centralindia enablePrivateEndpoints=false sqlPassword=placeholder \
             --query "properties.changes[].{resourceName:resourceName,changeType:changeType}" \
             -o json 2>&1) || true
           echo "result<<EOF" >> $GITHUB_OUTPUT

@@ -53,11 +53,11 @@ jobs:
         uses: azure/arm-deploy@v2
         with:
           scope: subscription
-          region: eastus2
+          region: centralindia
           template: ./infra/main.bicep
           parameters: >-
             environmentName=prod
-            location=eastus2
+            location=centralindia
             enablePrivateEndpoints=false
             sqlPassword=${{ secrets.SQL_ADMIN_PASSWORD }}
           deploymentMode: Incremental

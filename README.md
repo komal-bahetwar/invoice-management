@@ -158,14 +158,14 @@ azd up
 # Deploy infrastructure only (dev, no private endpoints)
 az deployment sub create \
   --name invoice-dev \
-  --location eastus2 \
+  --location centralindia \
   --template-file infra/main.bicep \
-  --parameters environmentName=dev location=eastus2 enablePrivateEndpoints=false sqlPassword=<your-password>
+  --parameters environmentName=dev location=centralindia enablePrivateEndpoints=false sqlPassword=<your-password>
 
 # Deploy production infra (with private endpoints)
 az deployment sub create \
   --name invoice-prod \
-  --location eastus2 \
+  --location centralindia \
   --template-file infra/main.bicep \
   --parameters @infra/parameters/prod.parameters.json sqlPassword=<your-password>
 ```
