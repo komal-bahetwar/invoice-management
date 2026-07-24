@@ -142,7 +142,7 @@ This is like "linting" for infrastructure — it tells you about errors before t
 az deployment sub what-if \
   --location centralindia \
   --template-file infra/main.bicep \
-  --parameters environmentName=dev sqlPassword="YourStr0ngP@ss!" location=centralindia
+  --parameters environmentName=dev sqlPassword='YourStr0ngP@ss!' location=centralindia
 ```
 
 The output shows a list of resources that will be created, modified, or deleted. **Green = create, Yellow = modify, Red = delete.**
