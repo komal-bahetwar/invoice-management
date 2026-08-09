@@ -5,7 +5,7 @@
       "principalId": {
         "value": "${AZURE_PRINCIPAL_ID}"
       },
-      "sqlPassword": {
+      "sql_password": {
         "value": "${AZURE_SQL_PASSWORD}"
       },
       "environmentName": {
@@ -13,9 +13,6 @@
       },
       "location": {
         "value": "${AZURE_LOCATION}"
-      },
-      "enablePrivateEndpoints": {
-        "value": false
       }
     }
   }

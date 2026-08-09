@@ -94,7 +94,7 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 // ---- Middleware Pipeline ----
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Environment.IsStaging() ||  app.Environment.IsProduction())
 {
     app.MapOpenApi();
     app.MapScalarApiReference();

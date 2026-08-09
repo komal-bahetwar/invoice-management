@@ -17,8 +17,25 @@ param privateEndpointSubnetId string = ''
 
 @description('VNet resource ID (required when privateEndpointSubnetId is provided, for DNS zone link)')
 param vnetId string = ''
+// Map potentially-long environment identifiers (e.g. invoice-dev) to short tokens used in SKUs
+var envShortMap = {
+  'invoice-dev': 'dev'
+  'invoice-staging': 'staging'
+  'invoice-prod': 'prod'
+  'dev': 'dev'
+  'staging': 'staging'
+  'prod': 'prod'
+}
 
-var effectiveSku = privateEndpointSubnetId != '' ? 'Premium' : (environment == 'prod' ? 'Standard' : 'Standard')
+var envShort = contains(environment, 'dev') ? 'dev' : contains(environment, 'staging') ? 'staging' : contains(environment, 'prod') ? 'prod' : 'dev'
+
+var skuMap = {
+  dev: 'Standard'
+  staging: 'Standard'
+  prod: 'Premium'
+}
+
+var effectiveSku = privateEndpointSubnetId != '' ? 'Premium' : (contains(envShort, 'prod') ? skuMap['prod'] : (contains(envShort, 'staging') ? skuMap['staging'] : skuMap['dev']))
 var namespaceName = 'sb-invoice-${environment}'
 var topicNames = [
   'invoice-events'

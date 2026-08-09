@@ -1,0 +1,1330 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.45.15.27210",
+      "templateHash": "16311665074083648899"
+    }
+  },
+  "parameters": {
+    "environmentName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "metadata": {
+        "description": "Environment name: dev, staging, or prod. Used for resource naming: rg-invoice-{env}"
+      }
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "metadata": {
+        "description": "Azure region for all deployed resources"
+      }
+    },
+    "principalId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Principal ID of the user/app to assign RBAC roles (for azd compat)"
+      }
+    },
+    "enablePrivateEndpoints": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Enable private endpoints for PaaS services? (prod only; costs ~$10-600+/mo extra)"
+      }
+    },
+    "sqlPassword": {
+      "type": "securestring",
+      "metadata": {
+        "description": "SQL Server sa password"
+      }
+    }
+  },
+  "variables": {
+    "tags": {
+      "azd-env-name": "[parameters('environmentName')]"
+    },
+    "envShort": "[if(contains(parameters('environmentName'), 'dev'), 'dev', if(contains(parameters('environmentName'), 'staging'), 'staging', if(contains(parameters('environmentName'), 'prod'), 'prod', parameters('environmentName'))))]",
+    "resourceToken": "[uniqueString(subscriptionResourceId('Microsoft.Resources/resourceGroups', format('rg-invoice-{0}', parameters('environmentName'))))]"
+  },
+  "resources": {
+    "rg": {
+      "type": "Microsoft.Resources/resourceGroups",
+      "apiVersion": "2024-03-01",
+      "name": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]"
+    },
+    "network": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "network",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environment": {
+            "value": "[parameters('environmentName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "14547107648973642445"
+            }
+          },
+          "parameters": {
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name: dev, staging, or prod"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the VNet"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2023-11-01",
+              "name": "[format('vnet-invoice-{0}', parameters('environment'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "10.0.0.0/16"
+                  ]
+                },
+                "subnets": [
+                  {
+                    "name": "snet-container-apps",
+                    "properties": {
+                      "addressPrefix": "10.0.0.0/23",
+                      "delegations": [
+                        {
+                          "name": "container-apps-delegation",
+                          "properties": {
+                            "serviceName": "Microsoft.App/environments"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "snet-private-endpoints",
+                    "properties": {
+                      "addressPrefix": "10.0.2.0/24",
+                      "privateEndpointNetworkPolicies": "Disabled"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "vnetId": {
+              "type": "string",
+              "metadata": {
+                "description": "VNet resource ID"
+              },
+              "value": "[resourceId('Microsoft.Network/virtualNetworks', format('vnet-invoice-{0}', parameters('environment')))]"
+            },
+            "containerAppsSubnetId": {
+              "type": "string",
+              "metadata": {
+                "description": "Container Apps subnet resource ID"
+              },
+              "value": "[reference(resourceId('Microsoft.Network/virtualNetworks', format('vnet-invoice-{0}', parameters('environment'))), '2023-11-01').subnets[0].id]"
+            },
+            "privateEndpointsSubnetId": {
+              "type": "string",
+              "metadata": {
+                "description": "Private endpoints subnet resource ID"
+              },
+              "value": "[reference(resourceId('Microsoft.Network/virtualNetworks', format('vnet-invoice-{0}', parameters('environment'))), '2023-11-01').subnets[1].id]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "rg"
+      ]
+    },
+    "managedIdentity": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "managedIdentity",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environment": {
+            "value": "[parameters('environmentName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "1512052179569890685"
+            }
+          },
+          "parameters": {
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name: dev, staging, or prod"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the managed identity"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[format('mi-invoice-{0}', parameters('environment'))]",
+              "location": "[parameters('location')]"
+            }
+          ],
+          "outputs": {
+            "clientId": {
+              "type": "string",
+              "metadata": {
+                "description": "Managed identity client ID (used by ACA for authentication)"
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('mi-invoice-{0}', parameters('environment'))), '2023-01-31').clientId]"
+            },
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Managed identity name"
+              },
+              "value": "[format('mi-invoice-{0}', parameters('environment'))]"
+            },
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Managed identity principal ID (for RBAC role assignments)"
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('mi-invoice-{0}', parameters('environment'))), '2023-01-31').principalId]"
+            },
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "Managed identity resource ID"
+              },
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('mi-invoice-{0}', parameters('environment')))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "rg"
+      ]
+    },
+    "appInsights": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "appInsights",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environment": {
+            "value": "[parameters('environmentName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "1436258980334552474"
+            }
+          },
+          "parameters": {
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name: dev, staging, or prod"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the resources"
+              }
+            },
+            "acaApiId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "ACA API resource ID for linking Application Map"
+              }
+            }
+          },
+          "variables": {
+            "workspaceName": "[format('log-invoice-{0}', parameters('environment'))]",
+            "appInsightsName": "[format('appi-invoice-{0}', parameters('environment'))]",
+            "envShortMap": {
+              "invoice-dev": "dev",
+              "invoice-staging": "staging",
+              "invoice-prod": "prod",
+              "dev": "dev",
+              "staging": "staging",
+              "prod": "prod"
+            },
+            "envShort": "[if(contains(parameters('environment'), 'dev'), 'dev', if(contains(parameters('environment'), 'staging'), 'staging', if(contains(parameters('environment'), 'prod'), 'prod', 'dev')))]",
+            "actionGroupName": "[format('ag-invoice-{0}', variables('envShort'))]"
+          },
+          "resources": {
+            "logAnalyticsWorkspace": {
+              "type": "Microsoft.OperationalInsights/workspaces",
+              "apiVersion": "2023-09-01",
+              "name": "[variables('workspaceName')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "sku": {
+                  "name": "[if(equals(parameters('environment'), 'prod'), 'PerGB2018', 'PerGB2018')]"
+                },
+                "retentionInDays": "[if(equals(parameters('environment'), 'prod'), 90, 30)]",
+                "features": {
+                  "enableLogAccessUsingOnlyResourcePermissions": true
+                }
+              }
+            },
+            "appInsights": {
+              "type": "Microsoft.Insights/components",
+              "apiVersion": "2020-02-02",
+              "name": "[variables('appInsightsName')]",
+              "location": "[parameters('location')]",
+              "kind": "web",
+              "properties": {
+                "Application_Type": "web",
+                "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName'))]",
+                "IngestionMode": "LogAnalytics",
+                "publicNetworkAccessForIngestion": "Enabled",
+                "publicNetworkAccessForQuery": "Enabled",
+                "RetentionInDays": "[if(equals(parameters('environment'), 'prod'), 90, 30)]"
+              },
+              "dependsOn": [
+                "logAnalyticsWorkspace"
+              ]
+            },
+            "actionGroup": {
+              "type": "Microsoft.Insights/actionGroups",
+              "apiVersion": "2023-01-01",
+              "name": "[variables('actionGroupName')]",
+              "location": "Global",
+              "properties": {
+                "groupShortName": "[format('inv-{0}', variables('envShort'))]",
+                "enabled": true,
+                "emailReceivers": [
+                  {
+                    "name": "oncall",
+                    "emailAddress": "oncall@example.com",
+                    "useCommonAlertSchema": true
+                  }
+                ]
+              }
+            },
+            "highFailureRateAlert": {
+              "type": "Microsoft.Insights/metricAlerts",
+              "apiVersion": "2018-03-01",
+              "name": "[format('alert-invoice-high-failure-{0}', parameters('environment'))]",
+              "location": "Global",
+              "properties": {
+                "description": "API failed request rate exceeds 5% sustained for 5 minutes",
+                "severity": 2,
+                "enabled": "[not(equals(parameters('environment'), 'dev'))]",
+                "scopes": [
+                  "[resourceId('Microsoft.Insights/components', variables('appInsightsName'))]"
+                ],
+                "evaluationFrequency": "PT1M",
+                "windowSize": "PT5M",
+                "criteria": {
+                  "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+                  "allOf": [
+                    {
+                      "name": "Metric1",
+                      "metricName": "requests/failed",
+                      "metricNamespace": "Microsoft.Insights/components",
+                      "operator": "GreaterThan",
+                      "threshold": 5,
+                      "timeAggregation": "Count",
+                      "criterionType": "StaticThresholdCriterion"
+                    }
+                  ]
+                },
+                "actions": [
+                  {
+                    "actionGroupId": "[resourceId('Microsoft.Insights/actionGroups', variables('actionGroupName'))]"
+                  }
+                ]
+              },
+              "dependsOn": [
+                "actionGroup",
+                "appInsights"
+              ]
+            },
+            "highLatencyAlert": {
+              "type": "Microsoft.Insights/metricAlerts",
+              "apiVersion": "2018-03-01",
+              "name": "[format('alert-invoice-high-latency-{0}', parameters('environment'))]",
+              "location": "Global",
+              "properties": {
+                "description": "API P95 response time exceeds 2 seconds sustained for 5 minutes",
+                "severity": 3,
+                "enabled": "[not(equals(parameters('environment'), 'dev'))]",
+                "scopes": [
+                  "[resourceId('Microsoft.Insights/components', variables('appInsightsName'))]"
+                ],
+                "evaluationFrequency": "PT1M",
+                "windowSize": "PT5M",
+                "criteria": {
+                  "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+                  "allOf": [
+                    {
+                      "name": "Metric1",
+                      "metricName": "requests/duration",
+                      "metricNamespace": "Microsoft.Insights/components",
+                      "operator": "GreaterThan",
+                      "threshold": 2000,
+                      "timeAggregation": "Average",
+                      "criterionType": "StaticThresholdCriterion"
+                    }
+                  ]
+                },
+                "actions": [
+                  {
+                    "actionGroupId": "[resourceId('Microsoft.Insights/actionGroups', variables('actionGroupName'))]"
+                  }
+                ]
+              },
+              "dependsOn": [
+                "actionGroup",
+                "appInsights"
+              ]
+            }
+          },
+          "outputs": {
+            "instrumentationKey": {
+              "type": "string",
+              "metadata": {
+                "description": "Application Insights instrumentation key (connection string)"
+              },
+              "value": "[reference('appInsights').InstrumentationKey]"
+            },
+            "connectionString": {
+              "type": "string",
+              "metadata": {
+                "description": "Application Insights connection string"
+              },
+              "value": "[reference('appInsights').ConnectionString]"
+            },
+            "workspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Log Analytics workspace resource ID"
+              },
+              "value": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName'))]"
+            },
+            "workspaceCustomerId": {
+              "type": "string",
+              "metadata": {
+                "description": "Log Analytics workspace customer ID (for ACA environment log config)"
+              },
+              "value": "[reference('logAnalyticsWorkspace').customerId]"
+            },
+            "workspaceSharedKey": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Log Analytics workspace shared key (for ACA environment log config)"
+              },
+              "value": "[listKeys('logAnalyticsWorkspace', '2023-09-01').primarySharedKey]"
+            },
+            "appInsightsId": {
+              "type": "string",
+              "metadata": {
+                "description": "Application Insights resource ID"
+              },
+              "value": "[resourceId('Microsoft.Insights/components', variables('appInsightsName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "rg"
+      ]
+    },
+    "containerRegistry": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "containerRegistry",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environment": {
+            "value": "[parameters('environmentName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "acaManagedIdentityPrincipalId": {
+            "value": "[reference('managedIdentity').outputs.principalId.value]"
+          },
+          "privateEndpointSubnetId": "[if(parameters('enablePrivateEndpoints'), createObject('value', reference('network').outputs.privateEndpointsSubnetId.value), createObject('value', ''))]",
+          "vnetId": {
+            "value": "[reference('network').outputs.vnetId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "10344295875669312249"
+            }
+          },
+          "parameters": {
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name: dev, staging, or prod"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the ACR"
+              }
+            },
+            "acaManagedIdentityPrincipalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID of the ACA Managed Identity for AcrPull role"
+              }
+            },
+            "privateEndpointSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Optional: subnet ID for private endpoint. When provided, ACR SKU upgrades to Premium and private endpoint is created. Leave empty for public endpoint (cheaper)."
+              }
+            },
+            "vnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "VNet resource ID (required when privateEndpointSubnetId is provided, for DNS zone link)"
+              }
+            }
+          },
+          "variables": {
+            "skuMap": {
+              "dev": "Basic",
+              "staging": "Standard",
+              "prod": "Premium"
+            },
+            "envShortMap": {
+              "invoice-dev": "dev",
+              "invoice-staging": "staging",
+              "invoice-prod": "prod",
+              "dev": "dev",
+              "staging": "staging",
+              "prod": "prod"
+            },
+            "envShort": "[if(contains(parameters('environment'), 'dev'), 'dev', if(contains(parameters('environment'), 'staging'), 'staging', if(contains(parameters('environment'), 'prod'), 'prod', 'dev')))]",
+            "effectiveSku": "[if(not(equals(parameters('privateEndpointSubnetId'), '')), 'Premium', if(contains(variables('envShort'), 'prod'), variables('skuMap').prod, if(contains(variables('envShort'), 'staging'), variables('skuMap').staging, variables('skuMap').dev)))]",
+            "registryName": "[format('crinvoice{0}', variables('envShort'))]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ContainerRegistry/registries",
+              "apiVersion": "2023-07-01",
+              "name": "[variables('registryName')]",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "[variables('effectiveSku')]"
+              },
+              "properties": {
+                "adminUserEnabled": false,
+                "networkRuleSet": {
+                  "defaultAction": "[if(not(equals(parameters('privateEndpointSubnetId'), '')), 'Deny', 'Allow')]"
+                },
+                "policies": {
+                  "retentionPolicy": {
+                    "days": 30,
+                    "status": "enabled"
+                  },
+                  "quarantinePolicy": {
+                    "status": "disabled"
+                  },
+                  "trustPolicy": {
+                    "type": "Notary",
+                    "status": "disabled"
+                  }
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', variables('registryName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', variables('registryName')), parameters('acaManagedIdentityPrincipalId'), 'acrpull')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]",
+                "principalId": "[parameters('acaManagedIdentityPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerRegistry/registries', variables('registryName'))]"
+              ]
+            },
+            {
+              "condition": "[not(equals(parameters('privateEndpointSubnetId'), ''))]",
+              "type": "Microsoft.Network/privateEndpoints",
+              "apiVersion": "2023-11-01",
+              "name": "[format('pe-acr-{0}', variables('registryName'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "subnet": {
+                  "id": "[parameters('privateEndpointSubnetId')]"
+                },
+                "privateLinkServiceConnections": [
+                  {
+                    "name": "acr-connection",
+                    "properties": {
+                      "privateLinkServiceId": "[resourceId('Microsoft.ContainerRegistry/registries', variables('registryName'))]",
+                      "groupIds": [
+                        "registry"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerRegistry/registries', variables('registryName'))]"
+              ]
+            },
+            {
+              "condition": "[not(equals(parameters('privateEndpointSubnetId'), ''))]",
+              "type": "Microsoft.Network/privateDnsZones",
+              "apiVersion": "2020-06-01",
+              "name": "privatelink.azurecr.io",
+              "location": "global"
+            },
+            {
+              "condition": "[not(equals(parameters('privateEndpointSubnetId'), ''))]",
+              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+              "apiVersion": "2020-06-01",
+              "name": "[format('{0}/{1}', 'privatelink.azurecr.io', 'link-acr')]",
+              "location": "global",
+              "properties": {
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                  "id": "[parameters('vnetId')]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/privateDnsZones', 'privatelink.azurecr.io')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "loginServer": {
+              "type": "string",
+              "metadata": {
+                "description": "ACR login server URL"
+              },
+              "value": "[reference(resourceId('Microsoft.ContainerRegistry/registries', variables('registryName')), '2023-07-01').loginServer]"
+            },
+            "registryId": {
+              "type": "string",
+              "metadata": {
+                "description": "ACR resource ID"
+              },
+              "value": "[resourceId('Microsoft.ContainerRegistry/registries', variables('registryName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "managedIdentity",
+        "network",
+        "rg"
+      ]
+    },
+    "keyVault": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "keyVault",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environment": {
+            "value": "[parameters('environmentName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "acaManagedIdentityPrincipalId": {
+            "value": "[reference('managedIdentity').outputs.principalId.value]"
+          },
+          "logAnalyticsWorkspaceId": {
+            "value": "[reference('appInsights').outputs.workspaceId.value]"
+          },
+          "privateEndpointSubnetId": "[if(parameters('enablePrivateEndpoints'), createObject('value', reference('network').outputs.privateEndpointsSubnetId.value), createObject('value', ''))]",
+          "vnetId": {
+            "value": "[reference('network').outputs.vnetId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "13617489051565736676"
+            }
+          },
+          "parameters": {
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name: dev, staging, or prod"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the Key Vault"
+              }
+            },
+            "tenantId": {
+              "type": "string",
+              "defaultValue": "[subscription().tenantId]",
+              "metadata": {
+                "description": "Tenant ID for RBAC"
+              }
+            },
+            "acaManagedIdentityPrincipalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID of the ACA Managed Identity that needs secret read access"
+              }
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Log Analytics workspace ID for audit diagnostics"
+              }
+            },
+            "privateEndpointSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Optional: subnet ID for private endpoint. When provided, network ACLs default to Deny and private endpoint is created. Leave empty for public endpoint (cheaper)."
+              }
+            },
+            "vnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "VNet resource ID (required when privateEndpointSubnetId is provided, for DNS zone link)"
+              }
+            }
+          },
+          "variables": {
+            "vaultName": "[format('kv-invoice-{0}', parameters('environment'))]",
+            "secretNames": [
+              "sql-connection-string",
+              "service-bus-connection-string",
+              "identityserver-signing-key"
+            ]
+          },
+          "resources": [
+            {
+              "type": "Microsoft.KeyVault/vaults",
+              "apiVersion": "2024-11-01",
+              "name": "[variables('vaultName')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "tenantId": "[parameters('tenantId')]",
+                "sku": {
+                  "name": "standard",
+                  "family": "A"
+                },
+                "enableRbacAuthorization": true,
+                "enabledForDeployment": false,
+                "enabledForDiskEncryption": false,
+                "enabledForTemplateDeployment": true,
+                "enableSoftDelete": true,
+                "softDeleteRetentionInDays": 90,
+                "networkAcls": {
+                  "defaultAction": "[if(not(equals(parameters('privateEndpointSubnetId'), '')), 'Deny', 'Allow')]",
+                  "bypass": "AzureServices"
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]",
+              "name": "[guid(variables('vaultName'), parameters('acaManagedIdentityPrincipalId'), 'secrets-user')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')]",
+                "principalId": "[parameters('acaManagedIdentityPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "secrets",
+                "count": "[length(variables('secretNames'))]"
+              },
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2024-11-01",
+              "name": "[format('{0}/{1}', variables('vaultName'), variables('secretNames')[copyIndex()])]",
+              "properties": {
+                "value": "[format('placeholder-{0}', variables('secretNames')[copyIndex()])]",
+                "attributes": {
+                  "enabled": true
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]",
+              "name": "keyvault-diagnostics",
+              "properties": {
+                "workspaceId": "[parameters('logAnalyticsWorkspaceId')]",
+                "logs": [
+                  {
+                    "category": "AuditEvent",
+                    "enabled": true
+                  }
+                ],
+                "metrics": [
+                  {
+                    "category": "AllMetrics",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"
+              ]
+            },
+            {
+              "condition": "[not(equals(parameters('privateEndpointSubnetId'), ''))]",
+              "type": "Microsoft.Network/privateEndpoints",
+              "apiVersion": "2023-11-01",
+              "name": "[format('pe-{0}', variables('vaultName'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "subnet": {
+                  "id": "[parameters('privateEndpointSubnetId')]"
+                },
+                "privateLinkServiceConnections": [
+                  {
+                    "name": "kv-connection",
+                    "properties": {
+                      "privateLinkServiceId": "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]",
+                      "groupIds": [
+                        "vault"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"
+              ]
+            },
+            {
+              "condition": "[not(equals(parameters('privateEndpointSubnetId'), ''))]",
+              "type": "Microsoft.Network/privateDnsZones",
+              "apiVersion": "2020-06-01",
+              "name": "privatelink.vaultcore.azure.net",
+              "location": "global"
+            },
+            {
+              "condition": "[not(equals(parameters('privateEndpointSubnetId'), ''))]",
+              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+              "apiVersion": "2020-06-01",
+              "name": "[format('{0}/{1}', 'privatelink.vaultcore.azure.net', 'link-kv')]",
+              "location": "global",
+              "properties": {
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                  "id": "[parameters('vnetId')]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/privateDnsZones', 'privatelink.vaultcore.azure.net')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "vaultUri": {
+              "type": "string",
+              "metadata": {
+                "description": "Key Vault URI"
+              },
+              "value": "[reference(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), '2024-11-01').vaultUri]"
+            },
+            "vaultId": {
+              "type": "string",
+              "metadata": {
+                "description": "Key Vault resource ID"
+              },
+              "value": "[resourceId('Microsoft.KeyVault/vaults', variables('vaultName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "appInsights",
+        "managedIdentity",
+        "network",
+        "rg"
+      ]
+    },
+    "containerAppEnvironment": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "acaEnvironment",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "environment": {
+            "value": "[parameters('environmentName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "containerAppsSubnetId": {
+            "value": "[reference('network').outputs.containerAppsSubnetId.value]"
+          },
+          "logAnalyticsCustomerId": {
+            "value": "[reference('appInsights').outputs.workspaceCustomerId.value]"
+          },
+          "logAnalyticsSharedKey": {
+            "value": "[listOutputsWithSecureValues('appInsights', '2025-04-01').workspaceSharedKey]"
+          },
+          "sqlStorageAccountName": {
+            "value": "[reference('sqlStorage').outputs.storageAccountName.value]"
+          },
+          "sqlFileShareName": {
+            "value": "[reference('sqlStorage').outputs.fileShareName.value]"
+          },
+          "sqlStorageAccountKey": {
+            "value": "[listOutputsWithSecureValues('sqlStorage', '2025-04-01').storageAccountKey]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "4892171650011157522"
+            }
+          },
+          "parameters": {
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name: dev, staging, or prod"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the ACA environment"
+              }
+            },
+            "containerAppsSubnetId": {
+              "type": "string",
+              "metadata": {
+                "description": "Container Apps subnet resource ID (from network.bicep)"
+              }
+            },
+            "logAnalyticsCustomerId": {
+              "type": "string",
+              "metadata": {
+                "description": "Log Analytics customer ID (from app-insights.bicep)"
+              }
+            },
+            "logAnalyticsSharedKey": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Log Analytics shared key (from app-insights.bicep)"
+              }
+            },
+            "sqlStorageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Storage account name for SQL data volume (from sql-container.bicep)"
+              }
+            },
+            "sqlFileShareName": {
+              "type": "string",
+              "metadata": {
+                "description": "File share name for SQL data (from sql-container.bicep)"
+              }
+            },
+            "sqlStorageAccountKey": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Storage account key for SQL data volume"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.App/managedEnvironments",
+              "apiVersion": "2024-02-02-preview",
+              "name": "[format('cae-invoice-{0}', parameters('environment'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "vnetConfiguration": {
+                  "infrastructureSubnetId": "[parameters('containerAppsSubnetId')]"
+                },
+                "workloadProfiles": [
+                  {
+                    "workloadProfileType": "Consumption",
+                    "name": "consumption"
+                  }
+                ],
+                "appLogsConfiguration": {
+                  "destination": "log-analytics",
+                  "logAnalyticsConfiguration": {
+                    "customerId": "[parameters('logAnalyticsCustomerId')]",
+                    "sharedKey": "[parameters('logAnalyticsSharedKey')]"
+                  }
+                }
+              }
+            },
+            {
+              "type": "Microsoft.App/managedEnvironments/storages",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}/{1}', format('cae-invoice-{0}', parameters('environment')), 'sqlserver-data')]",
+              "properties": {
+                "azureFile": {
+                  "shareName": "[parameters('sqlFileShareName')]",
+                  "accountName": "[parameters('sqlStorageAccountName')]",
+                  "accountKey": "[parameters('sqlStorageAccountKey')]",
+                  "accessMode": "ReadWrite"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/managedEnvironments', format('cae-invoice-{0}', parameters('environment')))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "ACA environment name"
+              },
+              "value": "[format('cae-invoice-{0}', parameters('environment'))]"
+            },
+            "id": {
+              "type": "string",
+              "metadata": {
+                "description": "ACA environment resource ID"
+              },
+              "value": "[resourceId('Microsoft.App/managedEnvironments', format('cae-invoice-{0}', parameters('environment')))]"
+            },
+            "defaultDomain": {
+              "type": "string",
+              "metadata": {
+                "description": "ACA environment default domain"
+              },
+              "value": "[reference(resourceId('Microsoft.App/managedEnvironments', format('cae-invoice-{0}', parameters('environment'))), '2024-02-02-preview').defaultDomain]"
+            },
+            "sqlStorageMountName": {
+              "type": "string",
+              "metadata": {
+                "description": "SQL storage mount name"
+              },
+              "value": "sqlserver-data"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "appInsights",
+        "network",
+        "rg",
+        "sqlStorage"
+      ]
+    },
+    "sqlStorage": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "sqlStorage",
+      "resourceGroup": "[format('rg-invoice-{0}', parameters('environmentName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "resourceToken": {
+            "value": "[variables('resourceToken')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.45.15.27210",
+              "templateHash": "2395623895303379286"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the storage account"
+              }
+            },
+            "resourceToken": {
+              "type": "string",
+              "defaultValue": "[uniqueString(resourceGroup().id)]",
+              "metadata": {
+                "description": "Unique token for storage account naming (6-10 chars, lowercase)"
+              }
+            }
+          },
+          "variables": {
+            "sqlVolumeName": "[take(format('{0}-{1}', toLower('sqlserver'), toLower('invoicemanagementapphostea173bfcefsqlserverdata')), 60)]",
+            "storageAccountName": "[format('vol{0}', parameters('resourceToken'))]"
+          },
+          "resources": {
+            "storageVolume": {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2022-05-01",
+              "name": "[variables('storageAccountName')]",
+              "location": "[parameters('location')]",
+              "kind": "StorageV2",
+              "sku": {
+                "name": "Standard_LRS"
+              },
+              "properties": {
+                "largeFileSharesState": "Enabled"
+              }
+            },
+            "storageVolumeFileService": {
+              "type": "Microsoft.Storage/storageAccounts/fileServices",
+              "apiVersion": "2022-05-01",
+              "name": "[format('{0}/{1}', variables('storageAccountName'), 'default')]",
+              "dependsOn": [
+                "storageVolume"
+              ]
+            },
+            "sqlDataFileShare": {
+              "type": "Microsoft.Storage/storageAccounts/fileServices/shares",
+              "apiVersion": "2022-05-01",
+              "name": "[format('{0}/{1}/{2}', variables('storageAccountName'), 'default', variables('sqlVolumeName'))]",
+              "properties": {
+                "shareQuota": 1024,
+                "enabledProtocols": "SMB"
+              },
+              "dependsOn": [
+                "storageVolumeFileService"
+              ]
+            }
+          },
+          "outputs": {
+            "storageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Storage account name"
+              },
+              "value": "[variables('storageAccountName')]"
+            },
+            "storageAccountKey": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Storage account key (for ACA environment mount)"
+              },
+              "value": "[listKeys('storageVolume', '2022-05-01').keys[0].value]"
+            },
+            "fileShareName": {
+              "type": "string",
+              "metadata": {
+                "description": "File share name for SQL data"
+              },
+              "value": "[variables('sqlVolumeName')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "rg"
+      ]
+    }
+  },
+  "outputs": {
+    "MANAGED_IDENTITY_CLIENT_ID": {
+      "type": "string",
+      "value": "[reference('managedIdentity').outputs.clientId.value]"
+    },
+    "MANAGED_IDENTITY_NAME": {
+      "type": "string",
+      "value": "[reference('managedIdentity').outputs.name.value]"
+    },
+    "MANAGED_IDENTITY_PRINCIPAL_ID": {
+      "type": "string",
+      "value": "[reference('managedIdentity').outputs.principalId.value]"
+    },
+    "AZURE_CONTAINER_REGISTRY_ENDPOINT": {
+      "type": "string",
+      "value": "[reference('containerRegistry').outputs.loginServer.value]"
+    },
+    "AZURE_CONTAINER_REGISTRY_MANAGED_IDENTITY_ID": {
+      "type": "string",
+      "value": "[reference('managedIdentity').outputs.id.value]"
+    },
+    "AZURE_CONTAINER_REGISTRY_NAME": {
+      "type": "string",
+      "value": "[format('crinvoice{0}', variables('envShort'))]"
+    },
+    "AZURE_CONTAINER_APPS_ENVIRONMENT_NAME": {
+      "type": "string",
+      "value": "[reference('containerAppEnvironment').outputs.name.value]"
+    },
+    "AZURE_CONTAINER_APPS_ENVIRONMENT_ID": {
+      "type": "string",
+      "value": "[reference('containerAppEnvironment').outputs.id.value]"
+    },
+    "AZURE_CONTAINER_APPS_ENVIRONMENT_DEFAULT_DOMAIN": {
+      "type": "string",
+      "value": "[reference('containerAppEnvironment').outputs.defaultDomain.value]"
+    },
+    "APPLICATION_INSIGHTS_CONNECTION_STRING": {
+      "type": "string",
+      "value": "[reference('appInsights').outputs.connectionString.value]"
+    },
+    "AZURE_LOG_ANALYTICS_WORKSPACE_NAME": {
+      "type": "string",
+      "value": "[format('log-invoice-{0}', parameters('environmentName'))]"
+    },
+    "KEY_VAULT_URI": {
+      "type": "string",
+      "value": "[reference('keyVault').outputs.vaultUri.value]"
+    },
+    "KEY_VAULT_ID": {
+      "type": "string",
+      "value": "[reference('keyVault').outputs.vaultId.value]"
+    },
+    "SQL_STORAGE_ACCOUNT_NAME": {
+      "type": "string",
+      "value": "[reference('sqlStorage').outputs.storageAccountName.value]"
+    },
+    "SQL_FILE_SHARE_NAME": {
+      "type": "string",
+      "value": "[reference('sqlStorage').outputs.fileShareName.value]"
+    },
+    "SERVICE_SQLSERVER_VOLUME_NAME": {
+      "type": "string",
+      "value": "[reference('containerAppEnvironment').outputs.sqlStorageMountName.value]"
+    },
+    "VNET_ID": {
+      "type": "string",
+      "value": "[reference('network').outputs.vnetId.value]"
+    },
+    "CONTAINER_APPS_SUBNET_ID": {
+      "type": "string",
+      "value": "[reference('network').outputs.containerAppsSubnetId.value]"
+    },
+    "PRIVATE_ENDPOINTS_SUBNET_ID": {
+      "type": "string",
+      "value": "[reference('network').outputs.privateEndpointsSubnetId.value]"
+    }
+  }
+}

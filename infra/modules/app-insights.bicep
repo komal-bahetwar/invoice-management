@@ -14,7 +14,19 @@ param acaApiId string = ''
 
 var workspaceName = 'log-invoice-${environment}'
 var appInsightsName = 'appi-invoice-${environment}'
-var actionGroupName = 'ag-invoice-${environment}'
+// Map potentially-long environment identifiers (e.g. invoice-dev) to short tokens used in SKUs and constrained names
+var envShortMap = {
+  'invoice-dev': 'dev'
+  'invoice-staging': 'staging'
+  'invoice-prod': 'prod'
+  'dev': 'dev'
+  'staging': 'staging'
+  'prod': 'prod'
+}
+
+var envShort = contains(environment, 'dev') ? 'dev' : contains(environment, 'staging') ? 'staging' : contains(environment, 'prod') ? 'prod' : 'dev'
+
+var actionGroupName = 'ag-invoice-${envShort}'
 
 // Log Analytics Workspace
 resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -51,7 +63,7 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: actionGroupName
   location: 'Global'
   properties: {
-    groupShortName: 'inv-${environment}'
+    groupShortName: 'inv-${envShort}'
     enabled: true
     emailReceivers: [
       {
@@ -83,7 +95,7 @@ resource highFailureRateAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
           metricNamespace: 'Microsoft.Insights/components'
           operator: 'GreaterThan'
           threshold: 5
-          timeAggregation: 'Average'
+          timeAggregation: 'Count'
           criterionType: 'StaticThresholdCriterion'
         }
       ]

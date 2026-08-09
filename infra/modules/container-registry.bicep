@@ -22,8 +22,20 @@ var skuMap = {
   staging: 'Standard'
   prod: 'Premium'
 }
-var effectiveSku = privateEndpointSubnetId != '' ? 'Premium' : skuMap[environment]
-var registryName = 'crinvoice${environment}'
+// Map potentially-long environment identifiers (e.g. invoice-dev) to short tokens used in SKUs
+var envShortMap = {
+  'invoice-dev': 'dev'
+  'invoice-staging': 'staging'
+  'invoice-prod': 'prod'
+  'dev': 'dev'
+  'staging': 'staging'
+  'prod': 'prod'
+}
+
+var envShort = contains(environment, 'dev') ? 'dev' : contains(environment, 'staging') ? 'staging' : contains(environment, 'prod') ? 'prod' : 'dev'
+
+var effectiveSku = privateEndpointSubnetId != '' ? 'Premium' : (contains(envShort, 'prod') ? skuMap['prod'] : (contains(envShort, 'staging') ? skuMap['staging'] : skuMap['dev']))
+var registryName = 'crinvoice${envShort}'
 
 resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: registryName
@@ -31,16 +43,14 @@ resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' =
   sku: {
     name: effectiveSku
   }
-  properties: {
+  properties: union({
     adminUserEnabled: false                  // No admin user — Managed Identity only
-    networkRuleSet: {
-      defaultAction: privateEndpointSubnetId != '' ? 'Deny' : 'Allow'
-    }
-    policies: {
+    policies: union({
       retentionPolicy: {
         days: 30
         status: 'enabled'
       }
+    }, effectiveSku == 'Premium' ? {
       quarantinePolicy: {
         status: 'disabled'
       }
@@ -48,8 +58,12 @@ resource containerRegistry 'Microsoft.ContainerRegistry/registries@2023-07-01' =
         type: 'Notary'
         status: 'disabled'
       }
+    } : {})
+  }, effectiveSku == 'Premium' ? {
+    networkRuleSet: {
+      defaultAction: privateEndpointSubnetId != '' ? 'Deny' : 'Allow'
     }
-  }
+  } : {})
 }
 
 // Grant ACA Managed Identity AcrPull role
